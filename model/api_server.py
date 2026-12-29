@@ -20,7 +20,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
 from pydantic import BaseModel, Field
 from text_correction import correct_text
 from zipfile import BadZipFile
@@ -67,7 +67,7 @@ class CorrectionEvent(BaseModel):
 class CorrectionRequest(BaseModel):
     original_text: str = Field(min_length=1, max_length=256)
     events: list[CorrectionEvent] = Field(min_length=1, max_length=256)
-    profile: Literal['windows', 'mac'] | None = None
+    profile: Optional[Literal['windows', 'mac']] = None
 
 
 @app.post('/api/correct-text')
@@ -337,14 +337,11 @@ async def stream(
         pass
 
 
-def default_model():
-    path = HERE / "best.pt"
-    if path.is_file():
-        return path
-    for name in ["small_dataset_clean_auto_1203_none", "small_dataset_clean_mix_none"]:
-        p = HERE / "runs" / name / "best.pt"
-        if p.is_file():
-            return p
+def first_weight(*names):
+    for name in names:
+        path = HERE / name
+        if path.is_file():
+            return path
     return None
 
 
@@ -352,19 +349,36 @@ def default_gate():
     configured = os.environ.get("KEY_GATE_MODEL")
     if configured:
         return Path(configured).expanduser().resolve()
-    local_gate = HERE / "key_gate.local.pt"
-    return local_gate if local_gate.is_file() else None
+    return first_weight("key_gate_binary.local.pt", "key_gate.local.pt")
+
+
+def default_model(gate_path=None):
+    configured = os.environ.get("KEY_MODEL")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    gate = gate_path if gate_path is not None else default_gate()
+    if gate is not None and gate.is_file():
+        paired = first_weight("key_classifier_39_ensemble.local.pt", "best_39.local.pt")
+        if paired is not None:
+            return paired
+    return first_weight(
+        "key_classifier_40_with_nonkey.local.pt", "best.local.pt",
+        "digit_classifier_10.pt", "best.pt",
+        "runs/small_dataset_clean_auto_1203_none/best.pt",
+        "runs/small_dataset_clean_mix_none/best.pt",
+    )
 
 
 def main():
     global CLF, WEAK_DETECTOR, KEY_GATE
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default=os.environ.get("KEY_MODEL"), help="train_cnn.py 存的 best.pt")
+    ap.add_argument("--model", help="train_cnn.py 存的 best.pt")
     ap.add_argument("--gate", default=None, help="二元按鍵驗證模型 key_gate.pt（選填）")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8000)
     a = ap.parse_args()
-    path = Path(a.model) if a.model else default_model()
+    gate_path = Path(a.gate).expanduser().resolve() if a.gate else default_gate()
+    path = Path(a.model).expanduser().resolve() if a.model else default_model(gate_path)
     if path is not None:
         if not path.is_file():
             raise SystemExit(f"找不到模型：{path}。請用 --model 指定 best.pt 的路徑。")
@@ -372,7 +386,6 @@ def main():
         print(f"模型：{path}　labels：{''.join(CLF.labels)}　device：{CLF.device}")
     else:
         print("尚未載入模型。請設定 KEY_MODEL 指向訓練好的 best.pt 後重啟。")
-    gate_path = Path(a.gate).expanduser().resolve() if a.gate else default_gate()
     if gate_path is not None and gate_path.is_file():
         try:
             KEY_GATE = KeyGate(gate_path)
