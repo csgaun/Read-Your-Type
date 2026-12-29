@@ -1,0 +1,10 @@
+-r ../requirements-source-separation.txt
+fastapi
+uvicorn[standard]
+python-multipart
+numpy
+scipy
+soundfile
+librosa
+torch
+torchvision
