@@ -23,7 +23,7 @@ from collections import Counter
 import config
 
 LONG_RE = re.compile(r"^(?P<scenario>[a-z]+)_(?P<user>[a-z0-9]+)_(?P<key>[0-9a-z])_(?P<session>[a-z0-9]+)$")
-CLIP_RE = re.compile(r"^key_(?P<key>[0-9a-z])_(?:(?P<tag>[a-z0-9]*[a-z][a-z0-9]*)_)?(?P<idx>\d+)")
+CLIP_RE = re.compile(r"^key_(?P<key>space|enter|backspace|[0-9a-z])_(?:(?P<tag>[a-z0-9]*[a-z][a-z0-9]*)_)?(?P<idx>\d+)")
 
 
 def _meta_from_dirs(parts):

@@ -31,7 +31,10 @@ def audit_dataset(root):
     files = {p.name for p in directory.glob("*.wav")}
     held_out = {s + ".wav" for group in GROUPS.values() for s in group}
     test_files = {r["filename_clean"] for r in rows if r["source_audio"] in held_out}
-    items, ignored = scan(directory)
+    found, ignored = scan(directory)
+    # The audited legacy scanner knew only 36 keys. Keep reporting what it skipped.
+    items = [item for item in found if len(item["key"]) == 1]
+    ignored = [*ignored, *(item for item in found if len(item["key"]) > 1)]
     scanned = {item["path"].name for item in items}
     return {
         "files": len(files),
