@@ -186,6 +186,8 @@ class KeyClassifier:
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.model.to(self.device).eval()
         self.mel = None
+        # False when the training clips were cut without background reduction (see train_cnn.py --raw-clips).
+        self.denoise = not self.ck.get("raw_clips", False)
 
     def predict(self, clips, k=3):
         """clips: (N, 6615) float32 → list of dict(key, prob, top)"""
@@ -195,7 +197,10 @@ class KeyClassifier:
             X = features.max_norm(X)
         S = (features.mel_spec(X) - self.ck["mu"]) / self.ck["sd"]
         with self.torch.no_grad():
-            prob = self.model(self.torch.from_numpy(S[:, None]).float().to(self.device)).softmax(1).cpu().numpy()
+            # In batches: a long recording has thousands of candidates, more than GPU memory can hold at once.
+            prob = np.concatenate([
+                self.model(self.torch.from_numpy(S[i:i + 256, None]).float().to(self.device)).softmax(1).cpu().numpy()
+                for i in range(0, max(1, len(S)), 256)])
         res = []
         for p in prob:
             order = np.argsort(-p)[:k]

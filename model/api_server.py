@@ -67,7 +67,7 @@ class CorrectionEvent(BaseModel):
 class CorrectionRequest(BaseModel):
     original_text: str = Field(min_length=1, max_length=256)
     events: list[CorrectionEvent] = Field(min_length=1, max_length=256)
-    profile: Optional[Literal['windows', 'mac']] = None
+    profile: Optional[Literal['windows', 'windows-7b', 'mac']] = None
 
 
 @app.post('/api/correct-text')

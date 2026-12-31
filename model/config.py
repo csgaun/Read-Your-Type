@@ -14,7 +14,8 @@ SCENARIOS = ["laptop", "phone", "zoom"]   # 內建麥克風 / 手機側錄 / Zoo
 DEFAULT_SCENARIO = "laptop"
 DEFAULT_USER = "u0"
 DEFAULT_SESSION = "s1"
-KEYS = [str(i) for i in range(10)] + [chr(c) for c in range(ord("a"), ord("z") + 1)]  # 36 類
+KEYS = [str(i) for i in range(10)] + [chr(c) for c in range(ord("a"), ord("z") + 1)] \
+    + ["space", "enter", "backspace"]     # 39 類（只會用到資料裡有的鍵）
 
 # ---- 切割參數 ----
 SEG_LEN = 6615          # 每個按鍵的樣本數 = 0.15 秒（對齊資料組切好的 *_clean.wav）

@@ -19,7 +19,7 @@ cd Read-Your-Type
 
 ### 1. 環境設定與依賴安裝
 
-整合啟動流程適用於 macOS／Linux。請準備 Node.js 22.12 以上（含 npm）及 Python 3.11。從專案根目錄執行下列指令。
+請準備 Node.js 22.12 以上（含 npm）及 Python 3.11。下列整合啟動流程適用於 macOS／Linux，Windows 請看[在 Windows 啟動](#在-windows-啟動)。從專案根目錄執行下列指令。
 
 ~~~bash
 npm --prefix frontend ci
@@ -58,6 +58,27 @@ npm run dev
 | [模型狀態](http://127.0.0.1:8000/api/health) | 確認分類器和 KeyGate 的載入狀態。 |
 | [API 文件](http://127.0.0.1:8000/docs) | 查看 API 路由及輸入輸出格式。 |
 
+### 在 Windows 啟動
+
+`npm run dev` 不支援 Windows，請在專案根目錄開兩個 PowerShell 視窗，分別啟動後端和前端。權重同樣從上表下載。
+
+後端：
+
+~~~powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r model\requirements.txt fastapi "uvicorn[standard]" python-multipart
+.venv\Scripts\python -X utf8 model\api_server.py --host 127.0.0.1 --port 8000 --model "C:\path\to\classifier.pt" --gate "C:\path\to\key-gate.pt"
+~~~
+
+前端：
+
+~~~powershell
+npm --prefix frontend ci
+npm --prefix frontend run dev
+~~~
+
+這組安裝不含 ClearVoice 與 AudioSep，上傳錄音時請把音訊清理模式改為「不分離」，即時辨識請用 fast。文字校正的安裝方式見[本地文字校正](docs/text_correction.md)。
+
 ### 4. 用自己的錄音試跑
 
 錄製一段鍵盤敲擊聲並儲存為 WAV 或 FLAC，開啟原始介面上傳。若要核對辨識結果，可記下按鍵順序，再和畫面的輸出比對。
@@ -70,15 +91,32 @@ npm run dev
 
 ## 報告結果摘要
 
-論文 *Read Your Type: Identifying Laptop Keystrokes from Acoustic Recordings* 分開評估切片分類與連續錄音辨識。原始錄音與標註由團隊另行保存。
+論文 *Read Your Type: Identifying Laptop Keystrokes from Acoustic Recordings* 分開評估切片分類與連續錄音辨識。實驗使用 MacBook Pro 14 吋與 MSI Crosshair 18 HX AI 兩台筆電，各自訓練模型。
 
 | 論文表格 | 主要結果 |
 |---|---|
-| **表 1：十鍵切片分類** | SmallCNN 在 1,000 個切片的五折區塊交叉驗證中達到 **96.8%** top-1 準確率，在獨立錄製的 400 個切片上達到 **71.3%**。 |
-| **表 2：早期連續錄音辨識** | 以 35 ms 為時間配對容許範圍。更新版在離線測試中正確辨識 **82.7%** 的正常按壓和 **35.3%** 的輕按。 |
-| **表 3：雙階段序列辨識** | 以最長共同子序列（LCS）計分。安靜條件下，正常按壓和輕按的 recall 分別為 **89.8%** 和 **75.7%**。 |
+| **表 3：十鍵切片分類** | SmallCNN 在 1,000 個切片的五折區塊交叉驗證中達到 **96.8%** top-1 準確率，在獨立錄製的 400 個切片上達到 **73.5%**（五次訓練的平均）。 |
+| **表 4：早期連續錄音辨識** | 以 35 ms 為時間配對容許範圍。更新版在 MacBook 的離線測試中正確辨識 **82.7%** 的正常按壓和 **35.3%** 的輕按。 |
+| **表 5：MacBook 雙階段辨識** | 以最長共同子序列（LCS）計分。安靜條件下，正常按壓和輕按的 recall 分別為 **92.1%** 和 **77.0%**。 |
+| **表 6：兩台筆電的結果** | 切片分類的 top-1 準確率為 MacBook **90.6%**、MSI **91.1%**。整段錄音的 LCS recall 為 MacBook **92.1%**（正常按壓）、MSI **79.6%**。兩邊的測試內容不同，數字僅供參考。 |
+| **表 8：KeyGate 的影響（MSI）** | 以 35 ms 時間配對，正確按鍵從 **52.4%** 升到 **77.9%**，多餘輸出從 1,192 個降到 155 個。使用 KeyGate 的版本也放寬了候選間隔。 |
+| **表 10：Qwen 文字校正（MSI）** | 一般英文句子的錯字率從 **7.2%** 降到 **1.7%**，代碼與名稱則從 8.6% 升到 21.1%。 |
 
-目前的實驗證據來自單一筆電的受控錄音。跨裝置、跨使用者及不同麥克風位置的表現仍待驗證。
+目前的實驗證據來自兩台筆電的受控錄音，每台各一位打字者與一個模型。跨裝置、跨使用者及不同麥克風位置的表現仍待驗證。
+
+### 重現結果
+
+| 結果 | 程式 |
+|---|---|
+| 切片分類（表 3、表 6 的 Test 1、表 7） | `model/train_cnn.py`、`model/test_model.py` |
+| 整段錄音（表 6 的 Test 2、表 8） | `model/evaluate_recording.py` |
+| KeyGate 訓練 | `model/train_key_gate.py` |
+
+指令見[資料集說明](docs/dataset.md#訓練與測試)。需要相同格式的錄音，MSI 的模型權重沒有附在 Release。
+
+## 資料集
+
+錄音可能包含環境聲與輸入內容，因此不公開在儲存庫。資料格式、自行錄製的方法、訓練指令及索取方式見[資料集說明](docs/dataset.md)。
 
 ## 專案結構
 
@@ -87,6 +125,7 @@ npm run dev
 | frontend/ | React、Vite、TypeScript 前端，包含原始介面與 Neon Dashboard |
 | model/ | 按鍵分類、KeyGate、錄音處理、串流推論及模型 API |
 | backend/ | FastAPI 基礎應用與 CI 啟動檢查 |
+| recorder/ | 錄音工具，會記錄按鍵並自動切片，用法見[使用說明](recorder/使用說明.md) |
 | scripts/ | 開發服務啟動及離線處理工具 |
 | tests/、model/tests/ | 音訊處理與模型 API 測試 |
 | docs/ | 操作方式、實驗紀錄及團隊工作規則 |

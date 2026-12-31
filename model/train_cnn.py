@@ -194,6 +194,21 @@ def train_one(Xtr, ytr, Xte, yte, n_cls, a, dev, log):
     return model, pipe
 
 
+def train_ensemble(Xtr, ytr, Xte, yte, n_cls, a, dev, log):
+    """依序獨立訓練 SmallEnsembleCNN 的三個分支，再合成一個 checkpoint（各分支保留自己的 mu/sd）"""
+    arches = ("small", "small", "small_coord")
+    ens = SmallEnsembleCNN(n_cls, arches).to(dev)
+    for i, arch in enumerate(arches):
+        print(f"[分支 {i+1}/{len(arches)}] {arch}")
+        log.write(f"branch {i+1} {arch}\n")
+        sub = argparse.Namespace(**{**vars(a), "arch": arch})
+        m, pipe = train_one(Xtr, ytr, Xte, yte, n_cls, sub, dev, log)
+        ens.branches[i].load_state_dict(m.state_dict())
+        ens.mus[i], ens.sds[i] = pipe.mu, pipe.sd
+    pipe.mu, pipe.sd = 0.0, 1.0      # 標準化改由各分支自己做
+    return ens.eval(), pipe
+
+
 def predict(model, pipe, X, bs=256):
     model.eval(); out = []
     with torch.no_grad():
@@ -210,7 +225,7 @@ def topk(prob, y, k):
 def main():
     ap = argparse.ArgumentParser()
     splits.add_args(ap)
-    ap.add_argument("--arch", choices=["small", "small_coord", "resnet18"], default="small")
+    ap.add_argument("--arch", choices=["small", "small_coord", "small_ensemble", "resnet18"], default="small")
     ap.add_argument("--pretrained", action="store_true")
     ap.add_argument("--no-norm", action="store_true", help="消融：不做最大振幅正規化")
     ap.add_argument("--no-aug", action="store_true", help="消融：不做 SpecAugment / 時間平移")
@@ -222,6 +237,8 @@ def main():
     ap.add_argument("--bs", type=int, default=32)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--name", default=None)
+    ap.add_argument("--raw-clips", action="store_true",
+                    help="訓練片段沒有做背景降噪（recorder/keyrec.py 的片段），辨識時分類器也改用未降噪的片段")
     ap.add_argument("--test-raw", nargs="+", default=None, help="訓練完用模型測這些外部資料夾")
     a = ap.parse_args()
     torch.manual_seed(a.seed); np.random.seed(a.seed)
@@ -251,7 +268,8 @@ def main():
         print(f"\n--- fold {k+1}/{len(folds)}：train {len(tr)} / test {len(te)} ---" if has_te else
               f"\n--- 全部 {len(tr)} 筆拿來訓練 ---")
         log.write(f"fold {k+1}\n")
-        model, pipe = train_one(X[tr], y[tr], X[te] if has_te else None, y[te], len(labels), a, dev, log)
+        fit = train_ensemble if a.arch == "small_ensemble" else train_one
+        model, pipe = fit(X[tr], y[tr], X[te] if has_te else None, y[te], len(labels), a, dev, log)
         if has_te:
             p, prob = predict(model, pipe, X[te])
             acc1, acc3 = (p == y[te]).mean(), topk(prob, y[te], 3)
@@ -260,7 +278,8 @@ def main():
             all_p.append(p); all_y.append(y[te])
         if len(folds) == 1:
             torch.save({"model": model.state_dict(), "arch": a.arch, "labels": labels,
-                        "mu": pipe.mu, "sd": pipe.sd, "norm": not a.no_norm}, out / "best.pt")
+                        "mu": pipe.mu, "sd": pipe.sd, "norm": not a.no_norm,
+                        "raw_clips": a.raw_clips}, out / "best.pt")
 
     if all_p:
         t1 = [f["top1"] for f in res["folds"]]; t3 = [f["top3"] for f in res["folds"]]

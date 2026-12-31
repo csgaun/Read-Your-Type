@@ -241,6 +241,7 @@ visualizations/
 metadata/
 *.wav
 making_data/
+recorder/recordings/
 
 # Web demo build and development artifacts
 node_modules/

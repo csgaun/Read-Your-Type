@@ -47,7 +47,7 @@ python train_cnn.py --raw <訓練資料夾> --split none --test-raw <測試資�
 
 | 參數 | 說明 |
 |---|---|
-| `--arch small` / `resnet18` | 模型（預設 small） |
+| `--arch small` / `small_coord` / `small_ensemble` / `resnet18` | 模型（預設 small）。`small_ensemble` 依序訓練兩個 SmallCNN 與一個 CoordAttSmallCNN，再平均三者的機率 |
 | `--split blockcv` | 每個鍵依編號切 5 段，輪流當 test |
 | `--split auto` | 有 2 個以上 session 時依 session 切，否則依編號切最後 25% |
 | `--split session` / `user` | 跨 session / 跨使用者測試 |
@@ -61,6 +61,16 @@ python train_cnn.py --raw <訓練資料夾> --split none --test-raw <測試資�
 | `--no-norm` | 最大振幅正規化 |
 | `--no-aug` | SpecAugment 與時間平移 |
 | `--no-noise-aug` | 真實背景噪音 augmentation |
+
+## 訓練 KeyGate（按鍵 / 非按鍵）
+
+用 `recorder/keyrec.py` 的錄音資料夾（`audio.wav` 與 `events.csv`）訓練。放開按鍵的聲音與背景聲自動當反例，`--non-key` 可再加入沒有按下按鍵的錄音。
+
+```bash
+python train_key_gate.py --train <session...> --val <session> --name win_gate
+```
+
+門檻只用 `--val` 選，測試場次不要放進 `--train` 或 `--val`。用 `recorder/keyrec.py` 的片段訓練分類器時請加 `--raw-clips`，辨識時分類器才會使用同樣未降噪的片段。
 
 ## 測試與預測
 
@@ -102,6 +112,7 @@ python predict.py runs/<實驗名稱>/best.pt 錄音.wav
 |---|---|
 | `train_cnn.py` | 模型定義與訓練 |
 | `test_model.py` | 測試外部資料 |
+| `evaluate_recording.py` | 用整段錄音與按鍵紀錄評估完整系統 |
 | `predict.py` | 預測單段錄音 |
 | `features.py` | 正規化、Mel 頻譜圖、噪音 augmentation |
 | `splits.py` | 資料切分 |
