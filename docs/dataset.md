@@ -38,6 +38,8 @@ python keyrec.py --test                       # 檢查麥克風收音
 python keyrec.py --user <代號> --mac-style      # 開始錄音，按 Esc 結束並自動切割
 ~~~
 
+完整步驟見[錄音工具使用說明](../recorder/使用說明.md)。
+
 - 請把不同按鍵混著打。每個鍵分開錄時，模型可能只靠背景聲就猜對。
 - 至少錄兩場，讓訓練和測試使用不同的錄音。
 - 訓練 KeyGate 時，另外錄一場沒有按下按鍵的聲音，例如敲桌子或點滑鼠。
@@ -55,7 +57,21 @@ python train_cnn.py --arch small_ensemble --split none --raw-clips \
 # KeyGate：門檻只用驗證場次選
 python train_key_gate.py --train <訓練場次> --val <驗證場次> \
   --non-key <非按鍵場次> --name my_gate
+
+# 切片測試：只考分類器
+python test_model.py --ckpt runs/my_39key/best.pt --test <測試場次>
+
+# 整段錄音測試：系統自己找按鍵，回報 correct / wrong / missed / extra 與 LCS
+python evaluate_recording.py --ckpt runs/my_39key/best.pt \
+  --gate runs/my_gate/key_gate.pt --sessions <測試場次1> <測試場次2>
 ~~~
+
+`evaluate_recording.py` 不加 `--gate` 就是沒有 KeyGate 的版本。用論文的 MSI 模型與兩場測試錄音執行，會得到表 8 的數字：
+
+| KeyGate | Correct | Wrong | Missed | Extra | LCS recall | LCS precision |
+|---|---:|---:|---:|---:|---:|---:|
+| 沒有 | 1,375 | 140 | 1,107 | 1,192 | 72.8% | 70.6% |
+| 有 | 2,043 | 182 | 397 | 155 | 79.6% | 87.7% |
 
 ## 索取論文使用的資料
 
