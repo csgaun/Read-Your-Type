@@ -3,8 +3,9 @@
   python keyrec.py --user fufu
   python keyrec.py --user fufu --device 5        # 指定麥克風（--list 查編號）
   python keyrec.py --recut recordings/user-fufu/session-11262059   # 重新切割已錄好的資料
+  python keyrec.py --user fufu --mac-style       # 片段格式與 Mac 資料集（*_clean.wav）一致，跨裝置比較用
 
-流程：視窗打開 → 開始錄音 → 你自由打字 → 按 Esc 結束
+流程：視窗打開 → 開始錄音 → 你自由打字（0-9、a-z、空白、Enter、Backspace）→ 按 Esc 結束
       → 自動用「你實際按下的鍵」當 label，切成一個個 0.15 秒的音檔
 
 輸出：recordings/user-<你>/<時間>/
@@ -21,7 +22,9 @@ from scipy.signal import butter, sosfiltfilt, find_peaks
 from scipy.ndimage import maximum_filter1d
 
 SR = 44100
-KEYS = "0123456789abcdefghijklmnopqrstuvwxyz"
+KEYS = list("0123456789abcdefghijklmnopqrstuvwxyz") + ["space", "enter", "backspace"]   # 39 鍵，與模型標籤一致
+KEYSYMS = {"return": "enter", "backspace": "backspace", "space": "space"}                  # tkinter 名稱 → 標籤
+SHOW = {"space": "␣", "enter": "↵", "backspace": "⌫"}                                      # 畫面上的符號
 CLIP = 6615        # 0.15 秒
 PRE = 0.02         # 按鍵聲峰值放在片段的 0.02 秒處
 HP = 1000          # 找按鍵聲時只看 1 kHz 以上（低頻的風扇、電源雜訊會蓋過按鍵聲）
@@ -31,6 +34,15 @@ def key_envelope(y):
     """高通濾波後的能量包絡（5 ms 平滑），只用來「找」按鍵位置；存檔的片段仍是原始聲音"""
     x = sosfiltfilt(butter(4, HP, "hp", fs=SR, output="sos"), y.astype(np.float64))
     return np.convolve(x ** 2, np.ones(221) / 221, mode="same")
+
+
+def mac_style(y):
+    """與 scripts/process_keystrokes_mix.py 相同的處理：存檔用 250 Hz 高通，
+    對齊用 600 Hz 高通後的 2.5 ms RMS。兩台電腦的片段處理一致，才能比較。"""
+    def hp(cut):
+        return sosfiltfilt(butter(4, cut, "hp", fs=SR, output="sos"), y.astype(np.float64))
+    win = int(SR * 0.0025)
+    return hp(250), np.sqrt(np.convolve(hp(600) ** 2, np.ones(win) / win, mode="same"))
 
 
 # ---------------- 錄音 ----------------
@@ -62,16 +74,18 @@ class Recorder:
 
 
 # ---------------- 切割 ----------------
-def cut(outdir, all_events):
-    """all_events: [(key, 樣本位置)]，包含範圍外的鍵。回傳 (切出幾個, 報告文字)"""
+def cut(outdir, all_events, mac=False, force=False):
+    """all_events: [(key, 樣本位置)]，包含範圍外的鍵。回傳 (切出幾個, 報告文字)
+    mac=True：片段改用 mac_style 的濾波，峰值放在 25 ms 處，檔名加 _clean
+    force=True：背景太吵時不整場放棄，仍逐下篩選，只留下比背景高 10 dB 以上的按鍵"""
     y, _ = sf.read(os.path.join(outdir, "audio.wav"), dtype="float32")
     env = key_envelope(y)
     floor = np.median(env) + 1e-15
-    events = [(k, s) for k, s in all_events if len(k) == 1 and k in KEYS]   # 只切 0-9、a-z
+    events = [(k, s) for k, s in all_events if k in KEYS]   # 只切這 39 鍵
     n_other = len(all_events) - len(events)
     all_times = np.sort(np.array([s for _, s in all_events]))                # 判斷「太接近」用全部按鍵
     if not events:
-        return 0, "沒有 0-9、a-z 的按鍵"
+        return 0, "沒有範圍內的按鍵"
     # 1. 整體延遲：試 -100~+400 ms 的每個延遲，看哪個延遲讓「所有按鍵位置」整體最大聲
     times = np.array([s for _, s in events])
     best, lag = -1.0, 0.0
@@ -84,7 +98,7 @@ def cut(outdir, all_events):
         sc = np.median(emax[idx])
         if sc > best:
             best, lag = sc, l
-    if best < floor * 10 ** 0.8:       # 整體不到 8 dB：基本上聽不到按鍵聲
+    if best < floor * 10 ** 0.8 and not force:       # 整體不到 8 dB：基本上聽不到按鍵聲
         return 0, ("✗ 錄音裡找不到清楚的按鍵聲。請確認麥克風沒有開降噪 / 音訊增強，"
                    "或用 --test 測試麥克風、用 --device 換一個")
     # 2. 找出「錄音裡很明顯、但沒有對應到任何按鍵紀錄」的聲音
@@ -99,7 +113,9 @@ def cut(outdir, all_events):
             unexplained.append(p)
     unexplained = np.array(unexplained)
     # 3. 每一下在預估位置 ±25 ms 內找峰值，切出 0.15 秒
-    pre, n_ok, cnt = int(PRE * SR), 0, {}
+    pre, n_ok, cnt = int((0.025 if mac else PRE) * SR), 0, {}
+    out, align = mac_style(y) if mac else (y, env)
+    suffix = "_clean" if mac else ""
     skip = {"太接近其他按鍵": 0, "太小聲": 0, "片段裡有其他聲音": 0}
     snrs = []
     for k, s in events:
@@ -112,33 +128,39 @@ def cut(outdir, all_events):
         if a < 0 or b > len(env):
             continue
         p = a + int(np.argmax(env[a:b]))
-        snrs.append(10 * np.log10(env[p] / floor))
-        if env[p] < floor * 10 or p - pre < 0 or p - pre + CLIP > len(y):
+        level = env[p]               # 音量篩選兩種格式用同一個值，留下的按鍵才會一樣
+        if mac:                      # 在按鍵聲附近 ±10 ms 內，改用 Mac 流程的能量定義找峰值
+            a2 = max(0, p - int(0.01 * SR))
+            p = a2 + int(np.argmax(align[a2:p + int(0.01 * SR)]))
+        snrs.append(10 * np.log10(level / floor))
+        if level < floor * 10 or p - pre < 0 or p - pre + CLIP > len(y):
             skip["太小聲"] += 1; continue
         if len(unexplained) and np.any((unexplained >= p - pre) & (unexplained < p - pre + CLIP)):
             skip["片段裡有其他聲音"] += 1; continue
         cnt[k] = cnt.get(k, 0) + 1
         d = os.path.join(outdir, f"key_{k}")
         os.makedirs(d, exist_ok=True)
-        sf.write(os.path.join(d, f"key_{k}_{cnt[k]:04d}.wav"), y[p - pre:p - pre + CLIP], SR, subtype="PCM_16")
+        sf.write(os.path.join(d, f"key_{k}_{cnt[k]:04d}{suffix}.wav"), out[p - pre:p - pre + CLIP], SR, subtype="PCM_16")
         n_ok += 1
     snr = float(np.median(snrs)) if snrs else 0.0
-    rep = (f"0-9 / a-z 按鍵 {len(events)} 下、範圍外按鍵 {n_other} 下（不切，但會避開它們的聲音）\n"
+    rep = (f"範圍內按鍵 {len(events)} 下、範圍外按鍵 {n_other} 下（不切，但會避開它們的聲音）\n"
            f"切出 {n_ok} / {len(events)} 個片段（按鍵聲比背景高約 {snr:.0f} dB，> 20 dB 較理想；延遲 {lag / SR * 1000:.0f} ms）\n"
            f"略過：" + "、".join(f"{k} {v}" for k, v in skip.items()) + "\n"
-           "每鍵：" + " ".join(f"{k}:{cnt[k]}" for k in sorted(cnt)))
+           "每鍵：" + " ".join(f"{k}:{cnt.get(k, 0)}" for k in KEYS if k in {e[0] for e in events}))
     return n_ok, rep
 
 
 # ---------------- 視窗 ----------------
 class App:
-    def __init__(self, root, outdir, device):
-        self.root, self.outdir = root, outdir
+    def __init__(self, root, outdir, device, mac=False):
+        self.root, self.outdir, self.mac = root, outdir, mac
         self.events, self.down, self.counts, self.done = [], set(), {}, False
         self.rec = Recorder(os.path.join(outdir, "audio.wav"), device)
-        root.title("鍵盤錄音"); root.geometry("820x420"); root.configure(bg="white")
-        tk.Label(root, text="● 錄音中　自由打字（0-9、a-z），速度不用快　｜　按 Esc 結束",
+        root.title("鍵盤錄音"); root.geometry("900x460"); root.configure(bg="white")
+        tk.Label(root, text="● 錄音中　自由打字，每下間隔約 0.4 秒　｜　按 Esc 結束",
                  font=("Arial", 15), bg="white", fg="#C62828").pack(pady=15)
+        tk.Label(root, text="␣ 空白　↵ Enter　⌫ Backspace　｜　數字請用上排，不要用右邊的數字鍵盤",
+                 font=("Arial", 11), bg="white", fg="#666").pack()
         self.typed = tk.Label(root, font=("Consolas", 30), bg="white", width=30)
         self.typed.pack(pady=10)
         self.info = tk.Label(root, font=("Consolas", 12), bg="white", fg="#444", justify="left")
@@ -150,7 +172,8 @@ class App:
         root.bind("<KeyPress>", self.on_down); root.bind("<KeyRelease>", self.on_up)
         root.protocol("WM_DELETE_WINDOW", self.finish)
         self.rec.start(); self.tick(); self.update()
-        root.focus_force()
+        root.attributes("-topmost", True); root.lift()   # 避免視窗被終端機擋住，看起來像卡住
+        root.after(100, root.focus_force)
 
     def tick(self):
         if not self.done:
@@ -158,12 +181,11 @@ class App:
             self.root.after(50, self.tick)
 
     def update(self):
-        s = "".join(k for k, _ in self.events if len(k) == 1)[-25:]
+        s = "".join(SHOW.get(k, k) for k, _ in self.events if k in KEYS)[-25:]
         self.typed.config(text=s or "（開始打字）")
-        c = " ".join(f"{k}:{self.counts.get(k, 0)}" for k in KEYS[:10])
-        c2 = " ".join(f"{k}:{self.counts[k]}" for k in KEYS[10:] if k in self.counts)
         n = sum(self.counts.values())
-        self.info.config(text=f"已錄 {n} 下\n{c}\n{c2}")
+        rows = [" ".join(f"{SHOW.get(k, k)}:{self.counts.get(k, 0):<3d}" for k in KEYS[i:i + 13]) for i in (0, 13, 26)]
+        self.info.config(text=f"已錄 {n} 下　最少的鍵 {min(self.counts.get(k, 0) for k in KEYS)} 下\n" + "\n".join(rows))
 
     def on_down(self, e):
         t = time.perf_counter()
@@ -173,10 +195,12 @@ class App:
         if k in self.down:              # 長按自動重複，忽略
             return
         self.down.add(k)
-        if not (len(k) == 1 and k in KEYS):
+        if k not in KEYS:
             # 範圍外的鍵：也記錄下來（切割時會避開它的聲音），但不算進資料
             self.events.append((k, t))
-            if k == "??" or not k.isascii():
+            if k == "numpad":
+                self.warn.config(text="請用上排的數字鍵，數字鍵盤的聲音不同（這一下不算）")
+            elif k == "??" or not k.isascii():
                 self.warn.config(text="偵測到中文輸入法，請切換成英文")
             else:
                 self.warn.config(text=f"「{k}」不在錄音範圍內，這一下不算（會自動避開它的聲音）")
@@ -191,10 +215,13 @@ class App:
 
     @staticmethod
     def name(e):
+        if sys.platform == "win32" and 96 <= e.keycode <= 111:   # 數字鍵盤（VK_NUMPAD0 ~ VK_DIVIDE）
+            return "numpad"
         c = (e.char or "").lower()
-        if len(c) == 1 and c in KEYS:
+        if c in KEYS:
             return c
-        return (e.keysym or "?").lower()
+        sym = (e.keysym or "?").lower()
+        return KEYSYMS.get(sym, sym)
 
     def on_up(self, e):
         self.down.discard(self.name(e))
@@ -212,7 +239,7 @@ class App:
         with open(os.path.join(self.outdir, "events.csv"), "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f); w.writerow(["key", "sample"])
             w.writerows([(k, f"{s:.1f}") for k, s in ev])
-        n, rep = cut(self.outdir, ev) if ev else (0, "沒有按鍵")
+        n, rep = cut(self.outdir, ev, self.mac) if ev else (0, "沒有按鍵")
         open(os.path.join(self.outdir, "report.txt"), "w", encoding="utf-8").write(rep + "\n")
         print(f"\n輸出：{self.outdir}\n{rep}")
         self.warn.config(text="")
@@ -242,6 +269,10 @@ def main():
     ap.add_argument("--list", action="store_true", help="列出麥克風")
     ap.add_argument("--test", action="store_true", help="測試麥克風收按鍵聲的品質")
     ap.add_argument("--recut", metavar="資料夾", help="重新切割一個已經錄好的 session 資料夾")
+    ap.add_argument("--mac-style", action="store_true",
+                    help="片段處理與 Mac 資料集相同（250 Hz 高通、峰值在 25 ms），錄音與 --recut 都可用")
+    ap.add_argument("--force", action="store_true",
+                    help="搭配 --recut：錄音太吵被整場拒絕時，仍切出夠清楚的按鍵")
     a = ap.parse_args()
     if a.recut:
         old = [d for d in os.listdir(a.recut) if d.startswith("key_")]
@@ -252,7 +283,7 @@ def main():
                 os.rename(os.path.join(a.recut, d), os.path.join(bak, d))
         with open(os.path.join(a.recut, "events.csv"), encoding="utf-8") as f:
             ev = [(r["key"], float(r["sample"])) for r in csv.DictReader(f)]
-        n, rep = cut(a.recut, ev)
+        n, rep = cut(a.recut, ev, a.mac_style, a.force)
         open(os.path.join(a.recut, "report.txt"), "w", encoding="utf-8").write(rep + "\n")
         print(rep); return
     if a.list:
@@ -265,7 +296,8 @@ def main():
                           "session-" + datetime.now().strftime("%m%d%H%M"))
     os.makedirs(outdir, exist_ok=True)
     print("麥克風：", sd.query_devices(a.device, "input")["name"], "\n輸出：", outdir)
-    root = tk.Tk(); App(root, outdir, a.device); root.mainloop()
+    print("錄音視窗已開啟（標題「鍵盤錄音」），請在視窗裡打字，按 Esc 結束。沒看到請查看工作列。", flush=True)
+    root = tk.Tk(); App(root, outdir, a.device, a.mac_style); root.mainloop()
 
 
 if __name__ == "__main__":

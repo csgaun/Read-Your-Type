@@ -119,6 +119,34 @@ class KeyGateTests(unittest.TestCase):
         self.assertEqual(tuple(probs.shape), (2, 39))
         np.testing.assert_allclose(probs.sum(1).numpy(), [1.0, 1.0], atol=1e-5)
 
+    def test_dense_gate_drops_release_and_keeps_one_peak_per_press(self):
+        from unittest.mock import patch
+        import recording
+
+        sr = recording.MODEL_SR
+        rng = np.random.default_rng(0)
+        audio = rng.normal(0, 1e-4, sr).astype(np.float32)
+        peaks = np.array([int(t * sr) for t in (0.30, 0.34, 0.41, 0.60)])  # press, second hit, release, press
+
+        class Gate:
+            threshold = strong_threshold = 0.5
+            min_interval_ms = 60
+
+            def predict_proba(self, clips):
+                return np.array([0.9, 0.7, 0.1, 0.8], dtype=np.float32)
+
+        class Classifier:
+            def predict(self, clips):
+                top = [{"key": "a", "prob": 0.9}, {"key": "s", "prob": 0.05}, {"key": "q", "prob": 0.01}]
+                return [{"key": "a", "prob": 0.9, "top": top} for _ in clips]
+
+        with patch.object(recording, "detect_keystrokes_adaptive",
+                          return_value=(peaks, np.ones(sr), 1e-3, 3.5)) as detect, \
+             patch.object(recording, "reject_sustained_noise", side_effect=lambda p, *_: list(p)):
+            keys, _ = recording.recognize_uploaded_recording(audio, sr, Classifier(), key_gate=Gate(), cleaning="none")
+        self.assertEqual(detect.call_args.kwargs["min_interval_ms"], 60)
+        self.assertEqual([k["t"] for k in keys], [0.3, 0.6])
+
 
 if __name__ == "__main__":
     unittest.main()

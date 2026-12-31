@@ -19,6 +19,7 @@ from scripts.speech_source_separation import remove_speech
 
 DEFAULT_THRESHOLD_DB = 20 * log10(3.5)
 NON_KEY_MIN_PROB = 0.35
+DENSE_MIN_GAP = int(0.080 * MODEL_SR)
 CLEANING_MODES = (
     "hybrid_noisy",
     "clearvoice",
@@ -140,8 +141,10 @@ def recognize_uploaded_recording(
         speech_detected = False
 
     snr_threshold = 10 ** (thresh_db / 20)
+    dense_ms = getattr(key_gate, "min_interval_ms", None)
+    dense = isinstance(dense_ms, (int, float))
     strong_peaks, envelope, floor, _ = detect_keystrokes_adaptive(
-        detection_audio, MODEL_SR, snr_threshold=snr_threshold,
+        detection_audio, MODEL_SR, snr_threshold=snr_threshold, **({"min_interval_ms": dense_ms} if dense else {}),
     )
     if len(strong_peaks):
         strong_peaks = reject_sustained_noise(strong_peaks, envelope, detection_audio, MODEL_SR)
@@ -170,6 +173,9 @@ def recognize_uploaded_recording(
     if key_gate is not None:
         gate_probs = key_gate.predict_proba(clips)
 
+    if apply_sliding_clean and getattr(classifier, "denoise", True) is False:
+        raw = np.pad(highpass_audio(clip_audio, MODEL_SR, 250), (PRE_SAMPLES, CLIP - PRE_SAMPLES))
+        clips = np.stack([raw[peak:peak + CLIP] for peak in peaks]).astype(np.float32)
     predictions = classifier.predict(clips)
     recognized = {}
     rejected = {}
@@ -201,6 +207,14 @@ def recognize_uploaded_recording(
     if len(retry):
         scores = np.asarray([candidate_scores[peak] for peak in retry])
         accepted.update(weak_detector.select(retry, scores, accepted, MODEL_SR))
+
+    if dense:
+        # Dense candidates can hold two peaks of one press. Keep the one the gate trusts most.
+        kept = []
+        for peak in sorted(accepted, key=lambda p: -gate_prob_map[p]):
+            if all(abs(int(peak) - int(other)) >= DENSE_MIN_GAP for other in kept):
+                kept.append(peak)
+        accepted = set(kept)
 
     floor = max(floor, 0.00020)
     if decisions is not None:

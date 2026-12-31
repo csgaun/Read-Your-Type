@@ -147,6 +147,7 @@ export function RecognitionResults({ result, live = false }: { result: Recording
         }} />自動轉送 Qwen 校正</label>
         <select aria-label="校正模型" value={profile} onChange={e => { setProfile(e.target.value); setCorrection(null) }} disabled={correcting}>
           <option value="windows">Windows · Qwen3-0.6B</option>
+          <option value="windows-7b">Windows GPU · Qwen2.5-7B</option>
           <option value="mac">Mac Apple Silicon · Qwen2.5-7B (4-bit)</option>
         </select>
         {automatic && <p role="status">{correcting ? 'Qwen 校正中…' : '辨識結果更新後自動校正'}</p>}

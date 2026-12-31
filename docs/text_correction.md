@@ -17,6 +17,37 @@ python scripts/download_text_model.py --profile windows
 
 再依 README 啟動原有後端與前端，選 Windows 模型。模型為 Qwen/Qwen3-0.6B，CPU 推論，首次使用才載入記憶體。
 
+### 有 NVIDIA 顯卡的 Windows
+
+安裝 [Ollama](https://ollama.com/) 並保持執行，再下載模型（4.68 GB，執行時約需 6 GB 顯存）
+
+```powershell
+python scripts/download_text_model.py --profile windows-7b
+```
+
+結果頁選「Windows GPU · Qwen2.5-7B」。基礎模型與 Mac 版相同，4-bit 量化格式不同（GGUF Q4_K_M 與 MLX），兩邊輸出可能有差異。
+
+#### windows-7b 的提示與保護
+
+這個設定使用自己的提示（`build_key_prompt`），其他設定沿用原本的提示。
+
+- 只列出信心低於 80% 的按鍵，以及單字裡的數字，附上 Top-3 並依單字排列。
+- 提示說明常見錯誤是相鄰鍵、數字鍵在字母上方，並附 4 個自編的示範例子（與測試句不重複）。
+- 在有把握的 Enter 分段，單行超過 100 字時在空白處分段。
+- 每段修改超過 35%（至少 3 個字元）時保留原文，避免模型改寫內容。
+
+字元錯誤率（%，越低越好）。原提示是 `build_prompt` 目前的版本，三者都用 Qwen2.5-7B：
+
+| 測試文字 | 修正前 | 原提示 | 新提示 |
+|---|---:|---:|---:|
+| 一般英文句子（40） | 7.2 | 6.0 | 1.7 |
+| 隨機漏掉 6% 按鍵的句子（20） | 12.6 | 8.3 | 8.2 |
+| 代碼與人名（8） | 8.6 | 15.6 | 21.1 |
+| 實際整句輸入的 3 行，依按鍵時間切片段 | 6.8 | 1.4 | 2.0 |
+| 同樣 3 行，由系統自己找按鍵 | 17.7 | 15.0 | 8.2 |
+
+前三列不是整句輸入的錄音，而是用未參與訓練的單一按鍵片段拼成。一般句子是 20 個不同句子各拼兩次，代碼與人名是 4 個各拼兩次。3 行實際輸入只有 147 個字元，僅供參考。代碼、人名與隨機字串會變差，這類內容請以原始辨識為準。
+
 ## MacBook（Apple Silicon）
 
 在 MacBook 的 Python 環境執行
@@ -32,7 +63,7 @@ python scripts/download_text_model.py --profile mac
 
 ## API
 
-POST /api/correct-text，JSON 包含 original_text、events、profile。events 每項包含 key 與 top，top 必須為 3 組 key/prob，prob 範圍 0 至 1。profile 為 windows 或 mac。回傳 original_text、corrected_text、model、profile。缺少 Top-3 時拒絕校正，不填入預設機率。
+POST /api/correct-text，JSON 包含 original_text、events、profile。events 每項包含 key 與 top，top 必須為 3 組 key/prob，prob 範圍 0 至 1。profile 為 windows、windows-7b 或 mac。回傳 original_text、corrected_text、model、profile。缺少 Top-3 時拒絕校正，不填入預設機率。
 
 資料來自 `model/realtime.py` 的 `KeyClassifier`，依實際聲學分類分數排序回傳 `top`。前端以辨識結果 `result.keys` 建立初步文字，逐鍵擷取 `top.slice(0, 3)` 傳給 API，再將同一份資料放進 Qwen 的輸入。此流程不讀取對照答案。
 

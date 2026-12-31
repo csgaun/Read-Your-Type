@@ -145,6 +145,8 @@ class KeyGate:
         self.aux_sd = np.maximum(np.asarray(ck["aux_sd"], dtype=np.float32), 1e-5)
         self.threshold = float(ck.get("threshold", 0.5))
         self.strong_threshold = float(ck.get("strong_threshold", self.threshold))
+        # Gates trained to reject key releases can take denser candidates than the detector default.
+        self.min_interval_ms = ck.get("min_interval_ms")
 
         self.model = KeyGateNet(aux_dim=aux_dim)
         self.model.load_state_dict(ck["model"])
