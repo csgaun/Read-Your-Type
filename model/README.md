@@ -112,6 +112,7 @@ python predict.py runs/<實驗名稱>/best.pt 錄音.wav
 |---|---|
 | `train_cnn.py` | 模型定義與訓練 |
 | `test_model.py` | 測試外部資料 |
+| `evaluate_recording.py` | 用整段錄音與按鍵紀錄評估完整系統 |
 | `predict.py` | 預測單段錄音 |
 | `features.py` | 正規化、Mel 頻譜圖、噪音 augmentation |
 | `splits.py` | 資料切分 |
