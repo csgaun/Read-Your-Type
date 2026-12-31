@@ -20,32 +20,18 @@ import torch.nn.functional as F
 
 import config
 import features
+from evaluate_recording import match
 from key_gate import AUX_DIM, CLIP, PRE_SAMPLES, SR, KeyGateNet, extract_gate_aux_features
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from audio_cleaning import reduce_background_sliding
 from keystroke_audio import detect_keystrokes_adaptive, highpass_audio
 
-MATCH = int(0.035 * SR)        # 與 audit_demo.py 相同的配對容許範圍
 AMBIGUOUS = int(0.060 * SR)    # 35～60 ms 可能是同一下的第二個撞擊，不拿來訓練
 MIN_INTERVAL_MS = 60           # 找候選要密，放開聲才不會蓋掉下一次按下
 MIN_GAP = int(0.080 * SR)      # 兩次輸出至少相隔 80 ms
 BLOCK = 15 * SR                # non-key 錄音每 15 秒一段，每三段留一段只做測試
 NON_KEY_REPEAT = 3             # non-key 錄音比打字錄音短很多，訓練時重複使用
-
-
-def match(peaks, presses):
-    """由近到遠一對一配對，回傳 {候選索引: 按下索引}"""
-    pairs = []
-    for j, press in enumerate(presses):
-        lo, hi = np.searchsorted(peaks, [press - MATCH, press + MATCH + 1])
-        pairs += [(abs(int(peaks[i]) - int(press)), i, j) for i in range(lo, hi)]
-    found, used = {}, set()
-    for _, i, j in sorted(pairs):
-        if i not in found and j not in used:
-            found[i] = j
-            used.add(j)
-    return found
 
 
 def load_session(folder, non_key=False):

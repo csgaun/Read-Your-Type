@@ -18,6 +18,22 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+MATCH = int(0.035 * 44100)        # 與 audit_demo.py 相同的配對容許範圍
+
+
+def match(peaks, presses):
+    """由近到遠一對一配對，回傳 {候選索引: 按下索引}"""
+    pairs = []
+    for j, press in enumerate(presses):
+        lo, hi = np.searchsorted(peaks, [press - MATCH, press + MATCH + 1])
+        pairs += [(abs(int(peaks[i]) - int(press)), i, j) for i in range(lo, hi)]
+    found, used = {}, set()
+    for _, i, j in sorted(pairs):
+        if i not in found and j not in used:
+            found[i] = j
+            used.add(j)
+    return found
+
 
 def lcs_length(a, b):
     """最長共同子序列的長度"""
@@ -32,8 +48,6 @@ def lcs_length(a, b):
 
 def score(pressed, output):
     """pressed、output 都是依時間排序的 [(取樣點, 按鍵), ...]"""
-    from train_key_gate import match
-
     pairs = match(np.array([s for s, _ in output], dtype=int), np.array([s for s, _ in pressed], dtype=int))
     correct = sum(output[i][1] == pressed[j][1] for i, j in pairs.items())
     return {"pressed": len(pressed), "output": len(output), "correct": correct,
